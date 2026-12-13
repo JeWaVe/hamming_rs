@@ -43,12 +43,21 @@ pub fn weight_naive(x: &[u8]) -> u64 {
     accum
 }
 
+/// Minimal input length (in bytes) from which the avx512 kernels are used
+#[cfg(target_arch = "x86_64")]
+const AVX512_THRESHOLD: usize = 64;
+
+/// Minimal input length (in bytes) from which the avx2 kernel is used for distance
+#[cfg(target_arch = "x86_64")]
+const AVX2_THRESHOLD: usize = 1024;
+
 /// Computes hamming distance  
-/// Assumes x and y have same memory alignment  
-/// Uses highly optimized avx2 version if available  
-/// fallback on [distance_naive] if `x` and `y` have different alignment or if avx2 features are not available
+/// Uses highly optimized avx512 version if available (`avx512f` + `avx512bw`, and `avx512vpopcntdq` if present),
+/// whatever the alignment of `x` and `y`  
+/// Otherwise uses highly optimized avx2 version if available, assuming x and y have same memory alignment  
+/// fallback on [distance_naive] if `x` and `y` have different alignment or if avx2/avx512 features are not available
 /// # Arguments
-/// * `x` - a byte slice (prefer 32 byte alignment to get highest performance)
+/// * `x` - a byte slice (prefer 32 byte alignment to get highest performance with avx2)
 /// * `y` - same
 ///
 /// # Examples
@@ -63,8 +72,11 @@ pub fn distance(x: &[u8], y: &[u8]) -> u64 {
     assert_eq!(x.len(), y.len());
     #[cfg(target_arch = "x86_64")]
     unsafe {
+        if x.len() >= AVX512_THRESHOLD && lib_avx512::is_available() {
+            return lib_avx512::distance_vect(x, y);
+        }
         // from benchmarks, it seems avx2 implementation is slower than naive for very small vectors
-        if is_x86_feature_detected!("avx2") && x.len() >= 1024 {
+        if is_x86_feature_detected!("avx2") && x.len() >= AVX2_THRESHOLD {
             return lib_avx2::distance_vect(x, y);
         }
     }
@@ -73,10 +85,13 @@ pub fn distance(x: &[u8], y: &[u8]) -> u64 {
 }
 
 /// Computes hamming weight  
-/// Uses highly optimized avx2 version if available
+/// Uses highly optimized avx512 or avx2 version if available
 pub fn weight(x: &[u8]) -> u64 {
     #[cfg(target_arch = "x86_64")]
-    unsafe {  
+    unsafe {
+        if x.len() >= AVX512_THRESHOLD && lib_avx512::is_available() {
+            return lib_avx512::weight_vect(x);
+        }
         if is_x86_feature_detected!("avx2") {
             return lib_avx2::weight_vect(x);
         }
@@ -88,6 +103,10 @@ pub fn weight(x: &[u8]) -> u64 {
 /// avx2 target specific functions
 #[cfg(target_arch = "x86_64")]
 pub mod lib_avx2;
+
+/// avx512 target specific functions
+#[cfg(target_arch = "x86_64")]
+pub mod lib_avx512;
 
 /// export utilies (such as cross platform aligned_alloc)
 pub mod utils;
