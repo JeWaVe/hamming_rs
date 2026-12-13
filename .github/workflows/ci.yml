@@ -1,0 +1,71 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: never
+  # Intel SDE: emulates avx2/avx512 CPUs, as GitHub-hosted runners do not guarantee their support
+  SDE_URL: https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz
+  SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --doc
+      - run: cargo bench --no-run
+      - name: Unit tests (runner CPU)
+        run: |
+          B=$(cargo test --no-run 2>&1 | sed -n 's/.*unittests src\/lib.rs (\(.*\))$/\1/p')
+          if [ -z "$B" ]; then echo "test binary not found"; exit 1; fi
+          "$B" --test-threads 1 --nocapture 2>&1 | tee out.txt || true
+          cpu=$(lscpu | sed -n 's/^Model name: *//p')
+          .github/scripts/test-report.sh out.txt "Runner CPU: $cpu" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  test-sde:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: hsw
+            name: Haswell (avx2)
+            required: avx2
+          - cpu: skx
+            name: Skylake-X (avx2, avx512f/avx512bw)
+            required: avx2 avx512f/avx512bw
+          - cpu: icl
+            name: Ice Lake (avx2, avx512f/avx512bw, avx512vpopcntdq)
+            required: avx2 avx512f/avx512bw avx512vpopcntdq
+    name: test-sde (${{ matrix.cpu }})
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v6
+        with:
+          path: sde
+          key: sde-${{ env.SDE_SHA256 }}
+      - name: Install Intel SDE
+        run: |
+          if [ ! -x sde/sde64 ]; then
+            curl -sSL -o sde.tar.xz "$SDE_URL"
+            echo "$SDE_SHA256  sde.tar.xz" | sha256sum -c -
+            mkdir -p sde && tar -xJf sde.tar.xz -C sde --strip-components=1
+          fi
+      - name: Unit tests under SDE (${{ matrix.name }})
+        run: |
+          B=$(cargo test --no-run 2>&1 | sed -n 's/.*unittests src\/lib.rs (\(.*\))$/\1/p')
+          if [ -z "$B" ]; then echo "test binary not found"; exit 1; fi
+          sde/sde64 -${{ matrix.cpu }} -- "$B" --test-threads 1 --nocapture 2>&1 | tee out.txt || true
+          .github/scripts/test-report.sh out.txt "SDE: ${{ matrix.name }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          # make sure the kernels this CPU supports were really exercised, not skipped
+          for feature in ${{ matrix.required }}; do
+            if grep -qF "$feature not available -- skipped" out.txt; then
+              echo "::error::$feature tests were skipped on ${{ matrix.cpu }}"
+              exit 1
+            fi
+          done

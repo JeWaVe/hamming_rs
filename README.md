@@ -1,4 +1,8 @@
 # hamming_rs
+[![CI](https://github.com/JeWaVe/hamming_rs/actions/workflows/ci.yml/badge.svg)](https://github.com/JeWaVe/hamming_rs/actions/workflows/ci.yml)
+
+Tests run on every push: on the runner CPU, and under Intel SDE emulating Haswell (avx2), Skylake-X (avx512bw) and Ice Lake (avx512vpopcntdq). Click the badge, then a run, to see the test report in its summary.
+
 Computes hamming distance and weight, possibly with avx2 or avx512 instructions for x86 processors  
 
 On x86_64, the fastest available implementation is selected at runtime:
