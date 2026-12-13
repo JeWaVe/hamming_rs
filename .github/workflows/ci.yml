@@ -1,0 +1,54 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Intel SDE: emulates avx512 CPUs, as GitHub-hosted runners do not guarantee avx512 support
+  SDE_URL: https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz
+  SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+      - run: cargo bench --no-run
+
+  test-avx512-sde:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [skx, icl] # skx: avx512bw (Harvey-Seal kernel), icl: + avx512vpopcntdq
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: sde
+          key: sde-${{ env.SDE_SHA256 }}
+      - name: Install Intel SDE
+        run: |
+          if [ ! -x sde/sde64 ]; then
+            curl -sSL -o sde.tar.xz "$SDE_URL"
+            echo "$SDE_SHA256  sde.tar.xz" | sha256sum -c -
+            mkdir -p sde && tar -xJf sde.tar.xz -C sde --strip-components=1
+          fi
+      - name: Run tests under SDE (${{ matrix.cpu }})
+        run: |
+          B=$(cargo test --no-run 2>&1 | sed -n 's/.*unittests src\/lib.rs (\(.*\))$/\1/p')
+          if [ -z "$B" ]; then echo "test binary not found"; exit 1; fi
+          sde/sde64 -${{ matrix.cpu }} -- "$B" --test-threads 1 --nocapture 2>&1 | tee out.txt
+          grep -q "test result: ok" out.txt
+          # make sure the avx512 kernels were really exercised, not skipped
+          if grep -q "avx512f/avx512bw not available" out.txt; then
+            echo "avx512 tests were skipped"; exit 1
+          fi
+          if [ "${{ matrix.cpu }}" = icl ] && grep -q "avx512vpopcntdq not available" out.txt; then
+            echo "vpopcntdq tests were skipped"; exit 1
+          fi
