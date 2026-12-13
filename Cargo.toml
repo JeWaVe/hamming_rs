@@ -1,10 +1,11 @@
 [package]
 name = "hamming_rs"
-version = "0.2.25"
+version = "0.3.0"
 edition = "2021"
+rust-version = "1.89"
 authors = ["Regis Portalez <info@example.com>"]
 license = "MIT"
-keywords = ["popcount", "hamming", "avx2"]
+keywords = ["popcount", "hamming", "avx2", "avx512"]
 homepage = "https://github.com/JeWaVe/hamming_rs"
 repository = "https://github.com/JeWaVe/hamming_rs"
 documentation = "https://docs.rs/hamming_rs/"
@@ -17,7 +18,7 @@ exclude = [
 ]
 
 description = """
-Computes Hamming distance and weight -- if available and beneficial, uses a highly optimized avx2 implementation
+Computes Hamming distance and weight -- if available and beneficial, uses a highly optimized avx512 or avx2 implementation
 """
 
 
